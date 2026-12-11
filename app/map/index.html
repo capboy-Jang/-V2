@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  body{margin:0;font:16px system-ui;color:#233c32}
+  #map{height:280px;background:#e8efe9;border-radius:12px}
+  .actions{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+  button{font:inherit;color:#174535;background:#fff;border:1px solid #9eb5a9;border-radius:8px;padding:8px 12px;cursor:pointer}
+  #status:not(:empty){margin:8px 0}
+</style>
+<div class="actions">
+  <button id="gps">현재 위치 찾기</button>
+  <button id="center" disabled>현재 위치로 복귀</button>
+</div>
+<div id="map" aria-label="신고 위치 선택 지도"></div>
+<p id="status" role="status"></p>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+  function send(type, payload = {}) {
+    window.parent.postMessage({isStreamlitMessage:true, type, ...payload}, "*");
+  }
+  const status = document.querySelector("#status");
+  const height = () => send("streamlit:setFrameHeight", {height: document.body.scrollHeight + 8});
+  let map, pin, current, points, selected;
+  function position(lat, lon, accuracy = null) {
+    selected = {lat, lon, accuracy};
+    draw();
+    send("streamlit:setComponentValue", {value:{...selected, event:Date.now()}, dataType:"json"});
+  }
+  function draw() {
+    if (!map || !selected) return;
+    if (pin) pin.setLatLng([selected.lat, selected.lon]);
+    else pin = L.marker([selected.lat, selected.lon]).addTo(map).bindTooltip("신고 위치");
+  }
+  if (window.L) {
+    map = L.map("map").setView([36.6, 127.8], 7);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom:19, attribution:"© OpenStreetMap contributors"
+    }).addTo(map);
+    points = L.layerGroup().addTo(map);
+    map.on("click", event => position(event.latlng.lat, event.latlng.lng));
+  } else status.textContent = "지도를 불러오지 못했습니다. 아래에서 좌표를 직접 입력하세요.";
+  document.querySelector("#gps").onclick = () => {
+    if (!navigator.geolocation) {
+      status.textContent = "기기의 위치 기능을 사용할 수 없습니다.";
+      height();
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(({coords}) => {
+      current = coords;
+      document.querySelector("#center").disabled = false;
+      status.textContent = "";
+      if (map) map.setView([coords.latitude, coords.longitude], 15);
+      position(coords.latitude, coords.longitude, coords.accuracy);
+      height();
+    }, () => {
+      status.textContent = "위치를 가져오지 못했습니다. 지도를 누르거나 좌표를 직접 입력하세요.";
+      height();
+    }, {enableHighAccuracy:true, timeout:10000});
+  };
+  document.querySelector("#center").onclick = () => {
+    if (map) map.setView([current.latitude, current.longitude], 15);
+    position(current.latitude, current.longitude, current.accuracy);
+  };
+  addEventListener("message", ({data}) => {
+    if (data.type !== "streamlit:render") return;
+    const args = data.args || {};
+    if (args.selected) {
+      const first = !selected;
+      selected = args.selected;
+      draw();
+      if (first && map) map.setView([selected.lat, selected.lon], 14);
+    }
+    if (points) {
+      points.clearLayers();
+      if (selected) L.circle([selected.lat, selected.lon], {radius:2000, color:"#237b57", fillOpacity:0.05, interactive:false}).addTo(points);
+      if (current) L.circleMarker([current.latitude,current.longitude], {radius:5,color:"#186be5",interactive:false}).addTo(points);
+      for (const point of args.points || []) {
+        L.circleMarker([point.lat,point.lon], {radius:5,color:"#a5591e",interactive:false}).addTo(points);
+      }
+    }
+    height();
+  });
+  send("streamlit:componentReady", {apiVersion:1});
+  height();
+</script>
+</html>
